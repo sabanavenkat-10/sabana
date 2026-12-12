@@ -1,7 +1,8 @@
 // ConfirmCard: review and correct the extracted draft before registering.
 import { useState } from 'react';
-import { MapPin, Home, Flag, Quote, AlertCircle, Users } from 'lucide-react';
+import { MapPin, Home, Flag, Quote, AlertCircle, Users, LocateFixed, Loader2 } from 'lucide-react';
 import { makeT } from '@/i18n';
+import api from '@/api/client';
 
 const CATEGORIES = ['POTHOLE', 'GARBAGE', 'STREETLIGHT'];
 const SEVERITIES = ['LOW', 'MEDIUM', 'HIGH'];
@@ -18,8 +19,45 @@ export default function ConfirmCard({ draft, onConfirm, onSpeakAgain, onSupport,
   const [location, setLocation] = useState(draft.locationText || '');
   const [severity, setSeverity] = useState(draft.severity || 'MEDIUM');
   const [showCatError, setShowCatError] = useState(false);
+  const [gpsState, setGpsState] = useState('idle'); // idle | locating | ok | error
+  const [gpsMsg, setGpsMsg] = useState('');
+  const [gpsFix, setGpsFix] = useState(null); // { lat, lng } sent with the filing
   // Detect user corrections (draft_corrected telemetry): initial values vs submitted values.
   const initial = { category: draft.category || '', location: draft.locationText || '', severity: draft.severity || 'MEDIUM' };
+
+  // Browser GPS: fills the location box with the nearest known (approximate) area
+  // and keeps the raw fix so it is sent with the filing for duplicate detection.
+  const useMyLocation = () => {
+    if (!('geolocation' in navigator)) { setGpsState('error'); setGpsMsg(t('gpsUnavailable')); return; }
+    setGpsState('locating'); setGpsMsg('');
+    let done = false;
+    const finish = (state, msg, fix = null) => { if (!done) { done = true; setGpsState(state); setGpsMsg(msg); setGpsFix(fix); } };
+    const timer = setTimeout(() => finish('error', t('gpsTimeout')), 10000);
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        clearTimeout(timer);
+        const lat = pos?.coords?.latitude;
+        const lng = pos?.coords?.longitude;
+        if (!Number.isFinite(lat) || !Number.isFinite(lng)) return finish('error', t('gpsUnavailable'));
+        try {
+          const r = await api.geoNearest(lat, lng);
+          if (r?.nearest?.area) {
+            setLocation((prev) => prev.trim() || r.nearest.area);
+            finish('ok', t('gpsFound', { area: r.nearest.area }), { lat, lng });
+          } else {
+            finish('ok', t('gpsOutOfRange'), { lat, lng });
+          }
+        } catch { finish('error', t('gpsUnavailable')); }
+      },
+      (err) => {
+        clearTimeout(timer);
+        const denied = err && (err.code === 1 || err.PERMISSION_DENIED);
+        const timedOut = err && (err.code === 3 || err.POSITION_TIMEOUT);
+        finish('error', denied ? t('gpsDenied') : timedOut ? t('gpsTimeout') : t('gpsUnavailable'));
+      },
+      { enableHighAccuracy: true, timeout: 9500, maximumAge: 60000 }
+    );
+  };
 
   const submit = () => {
     if (!category) {
@@ -27,7 +65,7 @@ export default function ConfirmCard({ draft, onConfirm, onSpeakAgain, onSupport,
       return;
     }
     if (!location.trim()) return;
-    onConfirm({ category, location_text: location.trim(), city: draft.city || 'Chennai', severity, original_text: draft.rawText });
+    onConfirm({ category, location_text: location.trim(), city: draft.city || 'Chennai', severity, original_text: draft.rawText, ...(gpsFix ? { lat: gpsFix.lat, lng: gpsFix.lng } : {}) });
     if (onFiled) {
       const corrected = [];
       if (category !== initial.category) corrected.push('category');
@@ -52,9 +90,9 @@ export default function ConfirmCard({ draft, onConfirm, onSpeakAgain, onSupport,
           <div className="flex items-center gap-2 font-bold text-accent-dark mb-1"><Users size={16} /> Already reported nearby</div>
           <p className="text-sm text-ink/70 mb-3">Adding your voice raises its priority without making a new complaint.</p>
           <ul className="space-y-2">
-            {draft.duplicates.map((d) => (
+            {(draft.duplicates || []).map((d) => (
               <li key={d.id} className="flex items-center justify-between gap-3 text-sm">
-                <span><span className="font-bold">{d.id}</span> · {d.location_text} · {d.support_count + 1} {d.support_count === 0 ? 'person' : 'people'}{d.is_demo === 1 ? ' (sample)' : ''}</span>
+                <span><span className="font-bold">{d.id}</span> · {d.location_text}{d.distance_m != null ? ` · about ${d.distance_m} m away` : ''} · {d.support_count + 1} {d.support_count === 0 ? 'person' : 'people'}{d.is_demo === 1 ? ' (sample)' : ''}</span>
                 <button type="button" className="btn-secondary !min-h-[40px] text-sm shrink-0" disabled={busy} onClick={() => onSupport && onSupport(d.id)}>Add my voice</button>
               </li>
             ))}
@@ -107,6 +145,18 @@ export default function ConfirmCard({ draft, onConfirm, onSpeakAgain, onSupport,
             maxLength={200}
             className="w-full rounded-2xl border border-ink/15 bg-white px-4 py-3 text-base min-h-[48px] focus:border-accent"
           />
+          <button
+            type="button"
+            onClick={useMyLocation}
+            disabled={gpsState === 'locating' || busy}
+            className="mt-2 btn-secondary !min-h-[44px] text-sm inline-flex items-center gap-1.5"
+          >
+            {gpsState === 'locating' ? <Loader2 size={15} className="animate-spin" /> : <LocateFixed size={15} />}
+            {gpsState === 'locating' ? t('gpsLocating') : t('gpsUseMyLocation')}
+          </button>
+          {gpsMsg && (
+            <p className={`mt-2 text-sm font-semibold ${gpsState === 'error' ? 'text-danger' : 'text-success'}`} role="status">{gpsMsg}</p>
+          )}
         </div>
 
         <div className="grid grid-cols-2 gap-4">

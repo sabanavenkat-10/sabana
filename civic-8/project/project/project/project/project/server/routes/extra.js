@@ -4,12 +4,48 @@ import db from '../db.js';
 import { runEscalations } from '../escalation.js';
 import { windowFor, deadlineFor } from '../config.js';
 import { badRequest, isNonEmptyString } from './util.js';
-import { simNow, nowFor, shape, complaintView, areaOf } from '../view.js';
+import { simNow, nowFor, shape, complaintView, areaOf, findDuplicates } from '../view.js';
+import { nearestArea, APPROXIMATE } from '../geo.js';
 import { actionLimit, deviceKey } from '../rateLimit.js';
 
 const router = Router();
 const iso = (ms) => new Date(ms).toISOString();
 const id$ = (req) => String(req.params.id || '').toUpperCase();
+
+// ---------- geo: nearest known area for a GPS point (all approximate) ----------
+
+router.post('/geo/nearest', actionLimit('action'), (req, res) => {
+  const lat = Number(req.body?.lat);
+  const lng = Number(req.body?.lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+    return badRequest(res, 'BAD_COORDS');
+  }
+  const maxM = Number(req.body?.maxMeters);
+  const max = Number.isFinite(maxM) && maxM > 0 && maxM <= 50000 ? Math.round(maxM) : 4000;
+  const near = nearestArea(lat, lng, max);
+  return res.json({
+    approximate: APPROXIMATE,
+    lat: Math.round(lat * 1e5) / 1e5,
+    lng: Math.round(lng * 1e5) / 1e5,
+    nearest: near,
+    note: near ? 'Area centres are approximate; the named area is within the given radius.' : 'No known area within the search radius.',
+  });
+});
+
+// ---------- geo: GPS duplicate check ----------
+// Same category within 100 m and the last 5 days is an exact duplicate, even if
+// the wording differs. Optional lat/lng; text-only calls fall back to matching.
+
+router.post('/duplicates/check', actionLimit('action'), (req, res) => {
+  const { category, location_text: locationText, lat, lng } = req.body || {};
+  if (!locationText || typeof locationText !== 'string' || !locationText.trim()) return badRequest(res, 'BAD_LOCATION');
+  const latIn = lat === undefined || lat === null || lat === '' ? null : Number(lat);
+  const lngIn = lng === undefined || lng === null || lng === '' ? null : Number(lng);
+  if (latIn !== null && (!Number.isFinite(latIn) || latIn < -90 || latIn > 90)) return badRequest(res, 'BAD_COORDS');
+  if (lngIn !== null && (!Number.isFinite(lngIn) || lngIn < -180 || lngIn > 180)) return badRequest(res, 'BAD_COORDS');
+  const dups = findDuplicates({ category: category || null, locationText: locationText.trim(), lat: latIn, lng: lngIn });
+  return res.json({ duplicates: dups, approximate: APPROXIMATE });
+});
 
 // ---------- resident: "Was it fixed?" ----------
 

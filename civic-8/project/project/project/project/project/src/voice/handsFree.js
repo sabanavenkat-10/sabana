@@ -70,6 +70,38 @@ export function startHandsFree(h) {
     return s;
   };
 
+  // Browser GPS fix -> nearest known area (approximate) -> set_location. Resolves
+  // { ok, text } ; never throws. 10 s timeout, plain-language failure messages.
+  const locate = () => new Promise((resolve) => {
+    if (!('geolocation' in navigator)) return resolve({ ok: false, text: t('hf.gpsUnavailable') });
+    let done = false;
+    const finish = (r) => { if (!done) { done = true; resolve(r); } };
+    const timer = setTimeout(() => finish({ ok: false, text: t('hf.gpsTimeout') }), 10000);
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        clearTimeout(timer);
+        const lat = pos?.coords?.latitude;
+        const lng = pos?.coords?.longitude;
+        if (!Number.isFinite(lat) || !Number.isFinite(lng)) return finish({ ok: false, text: t('hf.gpsUnavailable') });
+        try {
+          const r = await api.geoNearest(lat, lng);
+          const area = r?.nearest?.area;
+          if (!area) return finish({ ok: false, text: t('hf.gpsOutOfRange'), lat, lng });
+          const m = r.nearest.distanceM;
+          const near = m < 50 ? t('hf.gpsHere') : m < 1000 ? t('hf.gpsNearby', { m }) : t('hf.gpsKm', { km: (m / 1000).toFixed(1) });
+          finish({ ok: true, text: `${area} — ${near}`, area, lat, lng });
+        } catch { finish({ ok: false, text: t('hf.gpsUnavailable'), lat, lng }); }
+      },
+      (err) => {
+        clearTimeout(timer);
+        const denied = err && (err.code === 1 || err.PERMISSION_DENIED);
+        const timedOut = err && (err.code === 3 || err.POSITION_TIMEOUT);
+        finish({ ok: false, text: denied ? t('hf.gpsDenied') : timedOut ? t('hf.gpsTimeout') : t('hf.gpsUnavailable') });
+      },
+      { enableHighAccuracy: true, timeout: 9500, maximumAge: 60000 }
+    );
+  });
+
   const listSummary = (list) => {
     if (!list.length) return t('hf.listNone');
     const parts = list.slice(0, 3).map((c) => {
@@ -170,6 +202,7 @@ export function startHandsFree(h) {
       const cmd = res.command || { type: 'unclear' };
 
       if (state === 'need_location') {
+        if (cmd.type === 'use_my_location') { await say(t('hf.gpsChecking')); const r = await locate(); await say(r.ok ? t('hf.gpsFound', { area: r.text }) : r.text); if (!r.ok) await say(t('hf.askLocation')); continue; }
         if (cmd.type === 'set_location') { draft = { ...draft, locationText: cmd.value, city: cmd.city || draft.city, needsLocation: false }; state = 'confirm'; h.onDraft(draft); await say(readBack(draft)); }
         else if (cmd.type === 'cancel') { state = 'new'; draft = null; h.onDraft(null); await say(t('hf.cancelled')); }
         else if (cmd.type === 'repeat') await say(t('hf.askLocation'));
@@ -228,6 +261,13 @@ export function startHandsFree(h) {
           await say(t('hf.supported', { id: spellId(dup.id, lang) }));
           state = 'new'; draft = null; h.onDraft(null);
         } catch { await say(t('hf.supportFail')); }
+      } else if (cmd.type === 'use_my_location') {
+        await say(t('hf.gpsChecking'));
+        const r = await locate();
+        if (!r.ok) { await say(r.text); await say(t('hf.confirmHint')); continue; }
+        draft = { ...draft, locationText: r.area, city: 'Chennai', duplicates: [] };
+        h.onDraft(draft);
+        await say(`${t('hf.gpsFound', { area: r.text })} ${readBack(draft)}`);
       } else if (cmd.type === 'cancel') { state = 'new'; draft = null; h.onDraft(null); await say(t('hf.cancelled')); }
       else if (cmd.type === 'repeat') await say(readBack(draft));
       else if (cmd.type === 'set_location') { draft = { ...draft, locationText: cmd.value, city: cmd.city || draft.city, duplicates: [] }; h.onDraft(draft); await say(`${t('hf.locChanged')} ${readBack(draft)}`); }

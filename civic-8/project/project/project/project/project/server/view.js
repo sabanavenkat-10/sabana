@@ -2,6 +2,7 @@
 import db from './db.js';
 import { runEscalations } from './escalation.js';
 import { LEVELS } from './config.js';
+import { haversineM, nearestArea } from './geo.js';
 import enPack from './nlp/packs/en.js';
 
 export function simNow() { return Date.now() + db.getClockOffset(); }
@@ -50,21 +51,32 @@ export function complaintView(id) {
 const tokens = (s) => new Set(String(s).toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter((w) => w.length > 1 && !['street', 'road', 'st', 'rd', 'near', 'the', 'main'].includes(w)));
 
 // Open complaints of the same category, recently filed, at a similar place.
-export function findDuplicates({ category, locationText }, windowDays = 5) {
+// GPS: when lat/lng are given, complaints within 100 m (any age up to the window)
+// are exact duplicates regardless of how the text reads; the stored distance is shown.
+export function findDuplicates({ category, locationText, lat, lng }, windowDays = 5) {
   if (!category || !locationText) return [];
   const area = areaOf(locationText);
   const tk = tokens(locationText);
+  const hasGps = Number.isFinite(Number(lat)) && Number.isFinite(Number(lng));
   const now = simNow();
   const out = [];
   for (const c of db.getOpenComplaints()) {
     if (c.category !== category) continue;
-    if (now - new Date(c.created_at).getTime() > windowDays * 86400_000) continue;
+    const age = now - new Date(c.created_at).getTime();
+    if (age > windowDays * 86400_000) continue;
+    let exact = false;
+    let distanceM = null;
+    if (hasGps && c.lat !== null && c.lat !== undefined && c.lng !== null && c.lng !== undefined) {
+      distanceM = Math.round(haversineM(Number(lat), Number(lng), c.lat, c.lng));
+      if (distanceM <= 100) exact = true;
+    }
     const same = areaOf(c.location_text) === area && area !== 'Unknown';
     const t2 = tokens(c.location_text);
     const inter = [...tk].filter((x) => t2.has(x)).length;
     const jac = tk.size || t2.size ? inter / (tk.size + t2.size - inter) : 0;
-    if (!same && jac < 0.6) continue;
-    out.push({ id: c.id, location_text: c.location_text, support_count: c.support_count || 0, created_at: c.created_at, is_demo: c.is_demo, exact: jac >= 0.6 });
+    if (!exact && !same && jac < 0.6) continue;
+    if (!exact && jac < 0.6 && !(same && distanceM !== null && distanceM <= 500)) continue;
+    out.push({ id: c.id, location_text: c.location_text, support_count: c.support_count || 0, created_at: c.created_at, is_demo: c.is_demo, exact: exact || jac >= 0.6, distance_m: distanceM });
   }
-  return out.sort((a, b) => Number(b.exact) - Number(a.exact) || b.support_count - a.support_count).slice(0, 3);
+  return out.sort((a, b) => Number(b.exact) - Number(a.exact) || (a.distance_m ?? Infinity) - (b.distance_m ?? Infinity) || b.support_count - a.support_count).slice(0, 3);
 }

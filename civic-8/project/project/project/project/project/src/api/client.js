@@ -66,8 +66,18 @@ async function request(path, options = {}, lang = 'en', { retryGet = true } = {}
   }
 }
 
-export function interpret(text, lang, knownIds, alternatives = [], context = undefined) {
-  return request('/api/interpret', { method: 'POST', body: JSON.stringify({ text, lang, knownIds, alternatives, ...(context ? { context } : {}) }) }, lang);
+export function interpret(text, lang, knownIds, alternatives = [], context = undefined, gps = null) {
+  return request('/api/interpret', { method: 'POST', body: JSON.stringify({ text, lang, knownIds, alternatives, ...(context ? { context } : {}), ...(gps ? { lat: gps.lat, lng: gps.lng } : {}) }) }, lang);
+}
+
+// Browser GPS fix -> nearest known Chennai area (approximate).
+export function geoNearest(lat, lng) {
+  return request('/api/geo/nearest', { method: 'POST', body: JSON.stringify({ lat, lng }) }, 'en', { retryGet: false });
+}
+
+// Same category within 100 m and 5 days is an exact duplicate.
+export function checkDuplicates(category, locationText, lat, lng) {
+  return request('/api/duplicates/check', { method: 'POST', body: JSON.stringify({ category, location_text: locationText, ...(lat != null && lng != null ? { lat, lng } : {}) }) }, 'en', { retryGet: false });
 }
 
 // One request_id per filing attempt; the same id is reused on every retry of the same
@@ -147,5 +157,5 @@ export const officerNotifications = (token, limit = 200) => request(`/api/office
 export const officerExportCsv = (token) => request('/api/officer/export.csv', bearer(token));
 export const advanceComplaintToken = (token, id, days) => request(`/api/complaints/${encodeURIComponent(id)}/advance`, { method: 'POST', body: JSON.stringify({ days }), ...bearer(token) });
 
-const api = { advanceComplaint, verifyComplaint, supportComplaint, getAnalytics, getAccountability, officerList, officerAck, officerResolve, clientId, logEvent, interpret, createComplaint, newRequestId, getComplaint, getComplaints, resolveComplaint, demoAdvance, demoReset, getClock, health, officerLogin, officerMe, officerListToken, officerAckToken, officerResolveToken, officerAudit, officerNotifications, officerExportCsv, advanceComplaintToken };
+const api = { advanceComplaint, verifyComplaint, supportComplaint, getAnalytics, getAccountability, officerList, officerAck, officerResolve, clientId, logEvent, interpret, createComplaint, newRequestId, getComplaint, getComplaints, resolveComplaint, demoAdvance, demoReset, getClock, health, officerLogin, officerMe, officerListToken, officerAckToken, officerResolveToken, officerAudit, officerNotifications, officerExportCsv, advanceComplaintToken, geoNearest, checkDuplicates };
 export default api;

@@ -50,12 +50,20 @@ function parseOne(raw, context, lang) {
   if (state === 'need_location') {
     if (cmds.cancel.test(t)) return { type: 'cancel' };
     if (cmds.repeat.test(t)) return { type: 'repeat' };
+    // "use my location" hands the fix to the browser geolocation API; the client
+    // resolves it and comes back with set_location. allow/deny answers a permission prompt.
+    if (cmds.useMyLocation?.test(t)) return { type: 'use_my_location' };
+    if (cmds.allowLocation?.test(t)) return { type: 'allow_location' };
+    if (cmds.denyLocation?.test(t)) return { type: 'deny_location' };
     const loc = extractLocationOnly(raw, lang);
     return loc ? { type: 'set_location', value: loc.locationText, city: loc.city } : null;
   }
 
   if (state === 'confirm') {
     if (cmds.support.test(t)) return { type: 'support' };
+    if (cmds.useMyLocation?.test(t)) return { type: 'use_my_location' };
+    if (cmds.allowLocation?.test(t)) return { type: 'allow_location' };
+    if (cmds.denyLocation?.test(t)) return { type: 'deny_location' };
     // Changes first: "change location to Adyar" must not be read as a plain yes/no.
     let m = matchFirst(t, cmds.setLocation);
     if (m) {

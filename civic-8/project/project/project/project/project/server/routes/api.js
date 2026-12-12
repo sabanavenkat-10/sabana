@@ -9,6 +9,7 @@ import { badRequest, isNonEmptyString, isLang } from './util.js';
 import { askIdReply, notFoundReply, unknownReply, statusReply } from '../messages.js';
 import { toEnglishLocation } from '../nlp/extract.js';
 import { simNow, nowFor, shape, complaintView, findDuplicates } from '../view.js';
+import { nearestArea, haversineM, APPROXIMATE } from '../geo.js';
 import { actionLimit, deviceKey } from '../rateLimit.js';
 import { parseCommand, } from '../nlp/commands.js';
 import { categoryOf } from '../nlp/extract.js';
@@ -51,6 +52,21 @@ router.post('/interpret', (req, res) => {
 
   const { result, usedIndex } = extractBest(candidates, lang, ids);
 
+  // Optional GPS from the browser: resolves the nearest known area (approximate)
+  // and feeds duplicate detection. Never required; plain text still works.
+  const latIn = req.body?.lat;
+  const lngIn = req.body?.lng;
+  let gps = null;
+  const latN = Number(latIn);
+  const lngN = Number(lngIn);
+  if (latIn !== undefined && latIn !== null && latIn !== '' && lngIn !== undefined && lngIn !== null && lngIn !== '') {
+    if (!Number.isFinite(latN) || !Number.isFinite(lngN) || latN < -90 || latN > 90 || lngN < -180 || lngN > 180) {
+      return badRequest(res, 'BAD_COORDS');
+    }
+    const near = nearestArea(latN, lngN, 4000);
+    gps = { lat: Math.round(latN * 1e5) / 1e5, lng: Math.round(lngN * 1e5) / 1e5, nearest: near, approximate: APPROXIMATE };
+  }
+
   if (result.intent === 'status') {
     const target = result.spokenId || ids[0] || null;
     if (!target) return res.json({ intent: 'status', needId: true, ...askIdReply(lang) });
@@ -63,17 +79,17 @@ router.post('/interpret', (req, res) => {
   const asksCategory = context && context.state === 'clarify_category';
   if (asksCategory) {
     const bare = categoryOf(candidates[0], lang);
-    if (bare) return res.json({ intent: 'file', draft: { ...result, category: bare, confidence: 1, needsLocation: !result.locationText, duplicates: findDuplicates({ category: bare, locationText: result.locationText }) } });
+    if (bare) return res.json({ intent: 'file', draft: { ...result, category: bare, confidence: 1, needsLocation: !result.locationText, duplicates: findDuplicates({ category: bare, locationText: result.locationText, lat: gps?.lat, lng: gps?.lng }), gps } });
     if (result.intent !== 'file') return res.json({ intent: 'unknown', ...unknownReply(lang) });
   }
 
   if (result.intent === 'file') {
     // Low confidence or a missing category: ask instead of guessing.
     if (!result.category || result.confidence < 0.7) {
-      return res.json({ intent: 'clarify', clarify: 'category', ...clarifyCategoryReply(lang), draft: { ...result, heardAs: candidates[0], usedAlternativeIndex: usedIndex, needsLocation: !result.locationText, duplicates: [] } });
+      return res.json({ intent: 'clarify', clarify: 'category', ...clarifyCategoryReply(lang), draft: { ...result, heardAs: candidates[0], usedAlternativeIndex: usedIndex, needsLocation: !result.locationText, duplicates: [] }, gps });
     }
-    const duplicates = findDuplicates({ category: result.category, locationText: result.locationText });
-    return res.json({ intent: 'file', draft: { ...result, heardAs: candidates[0], usedAlternativeIndex: usedIndex, needsLocation: !result.locationText, duplicates } });
+    const duplicates = findDuplicates({ category: result.category, locationText: result.locationText, lat: gps?.lat, lng: gps?.lng });
+    return res.json({ intent: 'file', draft: { ...result, heardAs: candidates[0], usedAlternativeIndex: usedIndex, needsLocation: !result.locationText, duplicates }, gps });
   }
 
   return res.json({ intent: 'unknown', ...unknownReply(lang) });
