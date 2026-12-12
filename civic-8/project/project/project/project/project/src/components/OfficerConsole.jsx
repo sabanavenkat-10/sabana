@@ -1,7 +1,7 @@
 // Officer console (/officer). Batch 4: real accounts with bearer-token sessions.
 // SIMULATED: there is no real GCC integration; the console is labelled as such.
 import { useCallback, useEffect, useState } from 'react';
-import { ShieldCheck, RefreshCw, Clock, AlertTriangle, CheckCircle2, Users, ArrowLeft, LogOut, ScrollText, Bell, Download } from 'lucide-react';
+import { ShieldCheck, RefreshCw, Clock, AlertTriangle, CheckCircle2, Users, ArrowLeft, LogOut, ScrollText, Bell, Download, MapPin } from 'lucide-react';
 import api from '@/api/client';
 import Timeline from './Timeline';
 
@@ -226,6 +226,18 @@ export default function OfficerConsole() {
                     <span className="font-extrabold text-accent-dark w-20">{c.id}</span>
                     <span className="font-semibold min-w-[110px]">{CAT[c.category]}</span>
                     <span className="flex-1 min-w-[140px] text-ink/80">{c.location_text}{c.city !== 'Chennai' ? `, ${c.city}` : ''}</span>
+                    {c.lat != null && c.lng != null && (
+                      <a
+                        href={`https://www.openstreetmap.org/?mlat=${c.lat}&mlon=${c.lng}#map=18/${c.lat}/${c.lng}`}
+                        target="_blank"
+                        rel="noreferrer noopener"
+                        onClick={(e) => e.stopPropagation()}
+                        className="text-xs font-bold rounded-full bg-accent-wash text-accent-dark px-2.5 py-1 inline-flex items-center gap-1 hover:underline"
+                        title={`Approximate GPS fix: ${c.lat}, ${c.lng} — opens in OpenStreetMap`}
+                      >
+                        <MapPin size={12} /> GPS
+                      </a>
+                    )}
                     <span className="text-xs font-bold rounded-full bg-ink/5 px-2.5 py-1">L{c.current_level} {LEVELS[c.current_level]}</span>
                     {c.overdue && <span className="text-xs font-bold rounded-full bg-danger-wash text-danger px-2.5 py-1 inline-flex items-center gap-1"><AlertTriangle size={12} /> Overdue</span>}
                     {c.status === 'RESOLVED' && <span className="text-xs font-bold rounded-full bg-success-wash text-success px-2.5 py-1 inline-flex items-center gap-1"><CheckCircle2 size={12} /> {c.verified === 1 ? 'Resident confirmed' : 'Awaiting resident'}</span>}

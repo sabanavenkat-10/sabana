@@ -11,6 +11,7 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.app.json",
     "smoke": "node scripts/smoke-test.mjs",
+    "test:geo": "node scripts/geo-test.mjs",
     "test:nlp": "node scripts/extractor-test.mjs",
     "test:all": "node scripts/run-all.mjs",
     "test:load": "node scripts/load-test.mjs"

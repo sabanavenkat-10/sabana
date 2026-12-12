@@ -168,7 +168,5 @@ export default {
     ],
     // "use my location" / "here" / "right here" — fills the location from the browser GPS fix.
     useMyLocation: /^(?:use\s+(?:my\s+)?(?:gps|location|current\s+location)|(?:right\s+)?here|i'?m\s+here)(?:\s+(?:please|thanks))?$/,
-    allowLocation: /^(?:yes|yeah|yep|ok|okay|sure|allow(?:\s+it)?|go\s+ahead)\b.*$/,
-    denyLocation: /^(?:no|nope|nah|don'?t|cannot|can'?t|skip)\b.*$/,
   },
 };

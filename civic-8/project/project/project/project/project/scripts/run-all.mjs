@@ -7,6 +7,7 @@ import fs from 'node:fs';
 // Per-suite env: a suite may need specific server env (e.g. FILE_LIMIT_PER_HOUR=5).
 const SUITES = [
   { file: 'scripts/smoke-test.mjs' },
+  { file: 'scripts/geo-test.mjs' },
   { file: 'scripts/p0-test.mjs' },
   { file: 'scripts/p2-test.mjs' },
   { file: 'scripts/p3-test.mjs', env: { FILE_LIMIT_PER_HOUR: '5' } },
